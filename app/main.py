@@ -12,6 +12,7 @@ from app.db.database import engine
 from app.db.models import Base as ModelsBase
 from app.logging_config import configure_logging, safe_device_id
 from app.routes.alerts import router as alerts_router
+from app.routes.analytics import router as analytics_router
 from app.routes.devices import router as devices_router
 from app.routes.health import router as health_router
 from app.services.device_service import DeviceAlreadyExistsError, DeviceNotFoundError
@@ -24,6 +25,10 @@ logger = structlog.get_logger(__name__)
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 	configure_logging()
 	ModelsBase.metadata.create_all(bind=engine)
+	# create_all skips existing tables, so add new indexes to existing databases too.
+	for table in ModelsBase.metadata.tables.values():
+		for index in table.indexes:
+			index.create(bind=engine, checkfirst=True)
 	yield
 
 
@@ -93,4 +98,5 @@ async def device_not_found_handler(
 
 app.include_router(devices_router)
 app.include_router(alerts_router)
+app.include_router(analytics_router)
 app.include_router(health_router)
