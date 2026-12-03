@@ -86,3 +86,16 @@ def test_status_and_alert_changes_rollback_together_through_session_dependency(
 	assert stored_device is not None
 	assert stored_device.status == "online"
 	assert stored_alerts == []
+
+def test_add_duplicate_device_raises_already_exists(sqlite_session) -> None:
+    from app.services.device_service import DeviceAlreadyExistsError
+
+    repository = SQLAlchemyDeviceRepository(sqlite_session)
+    device = DeviceResponse(
+        device_id="dup", name="Dup", device_type="router", ip_address="10.0.0.1", status="online"
+    )
+    repository.add_device(device)
+
+    with pytest.raises(DeviceAlreadyExistsError):
+        repository.add_device(device)
+    assert len(repository.list_devices()) == 1

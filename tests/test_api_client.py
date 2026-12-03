@@ -142,3 +142,75 @@ def test_failed_alert_creation_rolls_back_status(api_client, monkeypatch) -> Non
     with Session(engine) as session:
         assert session.scalar(select(DeviceRow).where(DeviceRow.device_id == "router-01")).status == "online"
         assert session.scalars(select(AlertRow)).all() == []
+
+def test_list_devices_filters_and_pagination(api_client, monkeypatch) -> None:
+    import app.services.device_service as device_service
+
+    monkeypatch.setattr(device_service, "DEFAULT_PAGE_SIZE", 2)
+    client, _, _ = api_client
+    for i, (kind, state) in enumerate(
+        [("router", "online"), ("switch", "offline"), ("server", "online"), ("switch", "online")]
+    ):
+        client.post(
+            "/devices",
+            json={
+                "device_id": f"d{4 - i}",
+                "name": f"Node {i}",
+                "device_type": kind,
+                "ip_address": f"10.0.0.{i + 1}",
+                "status": state,
+            },
+        )
+
+    ids = lambda r: [d["device_id"] for d in r.json()]
+    assert ids(client.get("/devices")) == ["d1", "d2", "d3", "d4"]
+    assert ids(client.get("/devices?offset=1")) == ["d2", "d3"]
+    assert ids(client.get("/devices?limit=1&offset=2")) == ["d3"]
+    assert ids(client.get("/devices?device_type=switch&status=online")) == ["d1"]
+    assert ids(client.get("/devices?search=node 3")) == ["d1"]
+    assert ids(client.get("/devices?search=%20NODE%203%20")) == ["d1"]
+    assert ids(client.get("/devices?search=")) == ["d1", "d2", "d3", "d4"]
+    assert client.get("/devices?search=nomatch").json() == []
+    assert client.get("/devices?status=bogus").status_code == 422
+    for query in ("limit=0", "limit=101", "offset=-1"):
+        assert client.get(f"/devices?{query}").status_code == 422
+
+
+def test_register_device_validation_duplicates_and_persistence(api_client) -> None:
+    client, engine, _ = api_client
+    body = {
+        "device_id": "  new-01 ",
+        "name": " New device ",
+        "device_type": "switch",
+        "ip_address": "10.9.9.9",
+    }
+    created = client.post("/devices", json=body)
+    assert created.status_code == 201
+    assert created.json() == {
+        "device_id": "new-01",
+        "name": "New device",
+        "device_type": "switch",
+        "ip_address": "10.9.9.9",
+        "status": "online",
+    }
+    assert client.get("/devices/new-01").json() == created.json()
+    with Session(engine) as session:
+        assert session.get(DeviceRow, "new-01").name == "New device"
+
+    duplicate = client.post("/devices", json=body)
+    assert duplicate.status_code == 409
+    assert duplicate.json() == {"detail": "Device 'new-01' already exists"}
+
+    for bad in (
+        {**body, "device_id": "x", "name": "   "},
+        {**body, "device_id": ""},
+        {**body, "device_id": "x", "device_type": "printer"},
+        {**body, "device_id": "x", "ip_address": "999.1.1.1"},
+        {**body, "device_id": "x", "status": "unknown"},
+        {"name": "only-name"},
+    ):
+        response = client.post("/devices", json=bad)
+        assert response.status_code == 422
+        assert response.json()["detail"]
+        assert "X-Request-ID" in response.headers
+    assert [d["device_id"] for d in client.get("/devices").json()] == ["new-01"]

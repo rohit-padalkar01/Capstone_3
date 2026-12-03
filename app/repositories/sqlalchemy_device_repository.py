@@ -1,10 +1,12 @@
 from datetime import timezone
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.models import AlertRow, DeviceRow
 from app.models import AlertResponse, DeviceResponse, DeviceStatus, StatusUpdate
+from app.services.device_service import DeviceAlreadyExistsError
 
 
 class SQLAlchemyDeviceRepository:
@@ -19,7 +21,11 @@ class SQLAlchemyDeviceRepository:
 			ip_address=str(device.ip_address),
 			status=device.status,
 		)
-		self._session.add(row)
+		try:
+			with self._session.begin_nested():
+				self._session.add(row)
+		except IntegrityError as error:
+			raise DeviceAlreadyExistsError(device.device_id) from error
 		return self._to_device_response(row)
 
 	def list_devices(self) -> list[DeviceResponse]:

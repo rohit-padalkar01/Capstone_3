@@ -1,5 +1,6 @@
 import structlog
 
+from app.config import DEFAULT_PAGE_SIZE
 from app.events import create_offline_alert
 from app.logging_config import safe_device_id
 from app.models import (
@@ -47,8 +48,34 @@ class DeviceService:
 		logger.info("device_registered", device_id=safe_device_id(device.device_id))
 		return registered_device
 
-	def list(self) -> list[DeviceResponse]:
-		return self._repository.list_devices()
+	def list(
+		self,
+		status: DeviceStatus | None = None,
+		device_type: DeviceType | None = None,
+		search: str | None = None,
+		limit: int | None = None,
+		offset: int | None = None,
+	) -> list[DeviceResponse]:
+		devices = self._repository.list_devices()
+		if status is not None:
+			devices = [d for d in devices if d.status == status]
+		if device_type is not None:
+			devices = [d for d in devices if d.device_type == device_type]
+		needle = search.strip().casefold() if search else ""
+		if needle:
+			devices = [
+				d
+				for d in devices
+				if needle in d.device_id.casefold()
+				or needle in d.name.casefold()
+				or needle in str(d.ip_address)
+			]
+		devices = sorted(devices, key=lambda d: d.device_id)
+		if limit is None and offset is None:
+			return devices
+		start = offset or 0
+		size = limit if limit is not None else DEFAULT_PAGE_SIZE
+		return devices[start : start + size]
 
 	def get_device_summary(self) -> DeviceSummary:
 		devices = self._repository.list_devices()

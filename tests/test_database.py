@@ -83,3 +83,26 @@ def test_startup_creates_tables_and_registers_function_scoped_session(
 	assert session_dependency.scope == "function"
 	assert not hasattr(app.state, "device_repository")
 	test_engine.dispose()
+
+def test_seed_devices_is_idempotent(sqlite_engine) -> None:
+    import sys
+    from pathlib import Path
+
+    from sqlalchemy.orm import sessionmaker
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+    from seed_devices import SEED_DEVICES, seed_devices
+
+    from app.db.models import DeviceRow
+
+    factory = sessionmaker(bind=sqlite_engine)
+    with factory() as session:
+        session.add(
+            DeviceRow(device_id="x", name="Other", device_type="server", ip_address="1.1.1.1", status="online")
+        )
+        session.commit()
+        assert seed_devices(session) == (15, 0)
+        assert seed_devices(session) == (0, 15)
+        assert session.query(DeviceRow).count() == 16
+        assert session.get(DeviceRow, "backup-server-03").status == "offline"
+    assert len(SEED_DEVICES) == 15
